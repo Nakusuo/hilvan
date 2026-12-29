@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+
+# Archivos de trabajo de Craft Anything
+agent-session.jsonl
+build-activity.log
+craft.json
+feed.json
+usage.json
+capture/
+checks/
+inbox/
+investigation.cany/
+pinned/
+
+# Capturas de estudio
+reference/

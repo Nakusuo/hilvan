@@ -1,0 +1,6 @@
+PySide6-Essentials>=6.5
+pyembroidery>=1.5
+shapely>=2.0
+svgelements>=1.9
+opencv-python-headless>=4.8
+numpy
