@@ -10,14 +10,16 @@
 
 ## Qué hace
 
-- **Puntadas:** corrido, satín, relleno tatami y columna (satín de ancho variable, para hojas, pétalos y logos).
+- **Contornos:** corrido, corrido triple, satín, zigzag y puntada E.
+- **Rellenos:** satín, tatami y columna de dos lados (satín de ancho variable, para hojas, pétalos y logos).
 - **Texto:** convierte las fuentes de tu sistema en satín o en relleno.
 - **Telas predefinidas:** algodón, polo, polar, mezclilla, gorra y toalla. Ajustan juntos el tirón, la densidad y el refuerzo.
 - **Refuerzo:** dos capas por objeto, a elegir entre borde, centro, zigzag y tatami.
 - **Remates y cortes:** configurables para todo el diseño o para un solo objeto.
 - **Imágenes:** calca sobre una foto o digitalízala automáticamente.
 - **Simulador:** mira cómo se borda el diseño, puntada a puntada.
-- **Edición:** nodos, secuencia de bordado, bastidores, copiar, reflejar, y deshacer y rehacer.
+- **Edición:** nodos, secuencia de bordado, grupos, bloqueo, bastidores, medir, copiar, reflejar, y deshacer y rehacer.
+- **Teclado:** dos juegos de atajos a elegir, para quien ya digitaliza en otro programa o para quien aprende aquí.
 
 ## Instalar en Linux
 
@@ -58,7 +60,7 @@ python -m venv .venv
 ## Primer bordado
 
 1. Elige la **tela** en la barra de arriba.
-2. Dibuja con **Relleno**, **Satín** o **Columna**, o escribe con **Texto**.
+2. Elige la puntada en la barra **Contorno / Relleno** y dibuja, o escribe con **Texto**.
 3. Ajusta la puntada en el panel de la derecha.
 4. Pulsa **Simular** para revisar el orden.
 5. Exporta con **Ctrl+E** en el formato de tu máquina.
@@ -70,17 +72,52 @@ Al dibujar, el **clic izquierdo** pone un punto recto, el **clic derecho** uno c
 Marca los dos lados por pares: un clic en un lado y otro enfrente. El doble clic pone una punta y, al final, termina.
 Con **Nodos** mueves cada punto por separado (Mayús mueve el par entero), el doble clic agrega un par y Supr lo quita.
 
+### Puntadas
+
+Un clic en la barra cambia la puntada de lo seleccionado; sin nada seleccionado, la de lo próximo que dibujes.
+El zigzag y la puntada E tienen **ancho** y **separación**; en la puntada E, **Cambiar de lado** pone los dientes al otro
+lado (en una figura cerrada empiezan hacia dentro). La columna de dos lados no se convierte a otra puntada.
+
 ### Remates y cortes
 
 En **Editar → Remates y cortes** eliges cuándo rematar, con cuántas puntadas y de qué largo, y desde qué salto se
 corta el hilo. También puedes no cortar nunca, para máquinas sin cortahilos. Un objeto puede tener sus propios valores
 en la pestaña **Conexiones**.
 
-Con la tecla **J** ves cada corte (el disco con el hilo partido) y cada salto (la línea punteada):
+Con **Shift+C** (o **J** en el juego Hilván) ves cada corte (el disco con el hilo partido) y cada salto (la línea punteada):
 
 ![Vista de cortes y saltos](docs/cortes.png)
 
 ## Atajos
+
+Se eligen en **Editar → Atajos de teclado** y se recuerdan al cerrar. **Digitalizador** es el inicial; **Hilván** son
+las teclas de la primera versión. Los menús muestran las del juego activo y **Tabla de teclas** las reúne todas.
+Ninguna actúa mientras escribes en un campo.
+
+### Juego Digitalizador
+
+| Tecla | Acción | Tecla | Acción |
+|---|---|---|---|
+| O | Seleccionar | T | Vista realista |
+| H | Nodos | S | Ver puntadas |
+| F3 | Relleno | L | Ver contornos |
+| F4 o Shift+A | Columna de dos lados | . | Ver puntos de aguja |
+| F5 | Satín por trazo | Shift+C | Ver cortes y saltos |
+| F8 o Shift+N | Corrido | Shift+G | Cuadrícula |
+| F9 | Corrido triple | B | Zoom con recuadro |
+| A | Texto | Z / Shift+Z | Acercar / alejar |
+| M | Medir distancia | 1 | Tamaño real |
+| Shift+I | Pasar a satín | 0 | Ver todo |
+| Shift+M | Pasar a tatami | Shift+0 | Ver la selección |
+| U | Refuerzo sí / no | P | Mover la vista |
+| G | Recalcular puntadas | Shift+R | Simulador |
+| Tab / Shift+Tab | Objeto siguiente / anterior | Ctrl+1 / Alt+1 | Reflejar horizontal / vertical |
+| X o Esc | Quitar la selección | Ctrl+G / Ctrl+U | Agrupar / desagrupar |
+| K / Shift+K | Bloquear / desbloquear todo | | |
+
+El satín de ancho fijo, el rectángulo y la elipse no tienen tecla en este juego: están en la columna de herramientas.
+
+### Juego Hilván
 
 | Tecla | Acción | Tecla | Acción |
 |---|---|---|---|
@@ -88,11 +125,23 @@ Con la tecla **J** ves cada corte (el disco con el hilo partido) y cada salto (l
 | N | Nodos | J | Cortes y saltos |
 | R | Corrido | 0 | Ajustar al bastidor |
 | S | Satín | Z | Acercar a la selección |
-| C | Columna | Ctrl+I | Importar |
-| F | Relleno | Ctrl+E | Exportar |
-| M | Rectángulo | Ctrl+D | Duplicar |
-| E | Elipse | Ctrl+M | Centrar en el bastidor |
-| X | Texto | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
+| C | Columna | X | Texto |
+| F | Relleno | Tab / Shift+Tab | Objeto siguiente / anterior |
+| M | Rectángulo | Ctrl+G / Ctrl+U | Agrupar / desagrupar |
+| E | Elipse | | |
+
+### En los dos juegos
+
+| Tecla | Acción |
+|---|---|
+| Enter / Retroceso | Al dibujar: terminar / borrar el último punto |
+| Esc | Cancelar el dibujo o quitar la selección |
+| Supr | Eliminar |
+| Flechas (con Mayús) | Mover 0.5 mm (5 mm) |
+| Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
+| Ctrl+C / Ctrl+V / Ctrl+D | Copiar / pegar / duplicar |
+| Ctrl+A / Ctrl+M | Seleccionar todo / centrar en el bastidor |
+| Ctrl+I / Ctrl+E | Importar / exportar a máquina |
 
 La rueda del ratón acerca y aleja. Con el botón central, o Alt y arrastrar, mueves la vista.
 
@@ -123,7 +172,6 @@ La rueda del ratón acerca y aleja. Con el botón central, o Alt y arrastrar, mu
 ## Lo que sigue
 
 - [ ] Refuerzo de doble zigzag
-- [ ] Corrido triple, zigzag y puntada E
 - [ ] Orden automático de tramos
 - [ ] Aplique
 - [ ] Rellenos decorativos: contorno, espiral, motivos y degradado

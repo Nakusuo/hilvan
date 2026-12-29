@@ -3,26 +3,33 @@ import copy
 import os
 import sys
 
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QColorDialog, QComboBox,
                                QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
                                QFontComboBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTabWidget,
-                               QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
+                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox,
+                               QTabWidget, QTextEdit, QToolBar, QToolButton, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from . import engine as E
-from .canvas import HOOPS, Canvas, has
+from .canvas import DRAWING, HINT, HOOPS, NAMES, Canvas, has
 
 THREADS = ["#111111", "#4d4d4d", "#9a9a9a", "#d9d9d9", "#ffffff", "#f3e7cf", "#d8b98a", "#9c6b3f",
            "#5b3a21", "#7a1022", "#c8102e", "#ef5350", "#f7a1b5", "#e0457b", "#9c2a7a", "#5e2d91",
            "#9a86d6", "#1b2a5e", "#1f4e9c", "#2f86d6", "#8cc7ee", "#0f7c86", "#46bfb4", "#0f5132",
            "#1d8a43", "#7cc04b", "#c9dc58", "#fff06a", "#fbc21a", "#f08a1c", "#d9531e", "#b8892b"]
 KINDS = [("fill", "Relleno tatami"), ("column", "Satín por trazo"), ("satin", "Satín"),
-         ("rails", "Satín de dos lados"), ("run", "Corrido")]
+         ("rails", "Satín de dos lados"), ("run", "Corrido"), ("triple", "Corrido triple"), ("zigzag", "Zigzag"),
+         ("estitch", "Puntada E")]
 KNAME = dict(KINDS, raw="Importado")
+# barra rápida y menú Puntada: (puntada, nombre corto, nombre en el menú)
+STITCHES = [("Contorno", [("run", "Corrido", "Corrido"), ("triple", "Triple", "Corrido triple"),
+                          ("satin", "Satín", "Satín de contorno"), ("zigzag", "Zigzag", "Zigzag"),
+                          ("estitch", "E", "Puntada E")]),
+            ("Relleno", [("column", "Satín", "Satín de relleno"), ("fill", "Tatami", "Tatami")])]
 UNDER_TYPES = [("borde", "Borde"), ("centro", "Centro"), ("zigzag", "Zigzag"), ("tatami", "Tatami")]
 # campo, nombre, mínimo, máximo, paso, ayuda, tipos de refuerzo que lo usan
 UNDER_FIELDS = [
@@ -31,9 +38,130 @@ UNDER_FIELDS = [
     ("margin", "Margen", 0, 10, 0.05, "Cuánto se mete desde el borde; en Centro, desde las puntas",
      ("borde", "centro", "zigzag", "tatami")),
 ]
-TOOLS = [("select", "Seleccionar", "V"), ("nodes", "Nodos", "N"), ("run", "Corrido", "R"),
-         ("satin", "Satín", "S"), ("rails", "Columna", "C"), ("fill", "Relleno", "F"), ("rect", "Rectángulo", "M"),
-         ("ellipse", "Elipse", "E")]
+TOOLS = [("select", "Seleccionar"), ("nodes", "Nodos"), ("run", "Corrido"), ("satin", "Satín"), ("rails", "Columna"),
+         ("fill", "Relleno"), ("rect", "Rectángulo"), ("ellipse", "Elipse")]
+
+# Los dos juegos de teclas. (acción, sección, nombre, teclas de Digitalizador, teclas de Hilván)
+KEYSETS = [("digitalizador", "Digitalizador"), ("hilvan", "Hilván")]
+KEYS = [
+    ("select", "Herramientas", "Seleccionar", ["O"], ["V"]),
+    ("nodes", "Herramientas", "Nodos", ["H"], ["N"]),
+    ("fill", "Herramientas", "Relleno", ["F3"], ["F"]),
+    ("rails", "Herramientas", "Columna de dos lados", ["F4", "Shift+A"], ["C"]),
+    ("draw_column", "Herramientas", "Satín por trazo", ["F5"], []),
+    ("run", "Herramientas", "Corrido", ["F8", "Shift+N"], ["R"]),
+    ("draw_triple", "Herramientas", "Corrido triple", ["F9"], []),
+    ("satin", "Herramientas", "Satín de ancho fijo", [], ["S"]),
+    ("rect", "Herramientas", "Rectángulo", [], ["M"]),
+    ("ellipse", "Herramientas", "Elipse", [], ["E"]),
+    ("text", "Herramientas", "Texto", ["A"], ["X"]),
+    ("measure", "Herramientas", "Medir distancia", ["M"], []),
+    ("to_satin", "Puntada", "Pasar a satín", ["Shift+I"], []),
+    ("to_tatami", "Puntada", "Pasar a tatami", ["Shift+M"], []),
+    ("underlay", "Puntada", "Refuerzo sí / no", ["U"], []),
+    ("recalc", "Puntada", "Recalcular puntadas", ["G"], []),
+    ("next", "Selección y objetos", "Objeto siguiente", ["Tab"], ["Tab"]),
+    ("prev", "Selección y objetos", "Objeto anterior", ["Shift+Tab"], ["Shift+Tab"]),
+    ("deselect", "Selección y objetos", "Quitar la selección", ["X"], []),
+    ("group", "Selección y objetos", "Agrupar", ["Ctrl+G"], ["Ctrl+G"]),
+    ("ungroup", "Selección y objetos", "Desagrupar", ["Ctrl+U"], ["Ctrl+U"]),
+    ("lock", "Selección y objetos", "Bloquear", ["K"], []),
+    ("unlock", "Selección y objetos", "Desbloquear todo", ["Shift+K"], []),
+    ("mirror_h", "Selección y objetos", "Reflejar horizontal", ["Ctrl+1"], []),
+    ("mirror_v", "Selección y objetos", "Reflejar vertical", ["Alt+1"], []),
+    ("real", "Ver", "Vista realista", ["T"], ["T"]),
+    ("stitches", "Ver", "Ver puntadas", ["S"], []),
+    ("outlines", "Ver", "Ver contornos", ["L"], []),
+    ("needles", "Ver", "Ver puntos de aguja", ["."], []),
+    ("marks", "Ver", "Ver cortes y saltos", ["Shift+C"], ["J"]),
+    ("grid", "Ver", "Cuadrícula", ["Shift+G"], []),
+    ("zoombox", "Ver", "Zoom con recuadro", ["B"], []),
+    ("zoom_in", "Ver", "Acercar", ["Z"], []),
+    ("zoom_out", "Ver", "Alejar", ["Shift+Z"], []),
+    ("real_size", "Ver", "Tamaño real", ["1"], []),
+    ("all", "Ver", "Ver todo", ["0"], []),
+    ("selection", "Ver", "Ver la selección", ["Shift+0"], ["Z"]),
+    ("hoop", "Ver", "Ajustar al bastidor", [], ["0"]),
+    ("pan", "Ver", "Mover la vista", ["P"], []),
+    ("sim", "Ver", "Simulador", ["Shift+R"], []),
+]
+# iguales en los dos juegos
+FIXED_KEYS = [
+    ("Al dibujar", "Terminar", "Enter"), ("Al dibujar", "Borrar el último punto", "Retroceso"),
+    ("Al dibujar", "Cancelar", "Esc"),
+    ("Selección y objetos", "Eliminar", "Supr"),
+    ("Selección y objetos", "Mover 0.5 mm (con Mayús, 5 mm)", "Flechas"),
+    ("Archivo y edición", "Nuevo · Abrir · Guardar", "Ctrl+N · Ctrl+O · Ctrl+S"),
+    ("Archivo y edición", "Importar · Exportar a máquina", "Ctrl+I · Ctrl+E"),
+    ("Archivo y edición", "Deshacer · Rehacer", "Ctrl+Z · Ctrl+Y"),
+    ("Archivo y edición", "Copiar · Pegar · Duplicar", "Ctrl+C · Ctrl+V · Ctrl+D"),
+    ("Archivo y edición", "Seleccionar todo · Centrar", "Ctrl+A · Ctrl+M"),
+]
+
+
+def keys_of(name, keyset):
+    row = next(r for r in KEYS if r[0] == name)
+    return row[3 if keyset == "digitalizador" else 4]
+
+
+def typing():
+    """¿El teclado está en un campo donde se escribe?"""
+    w = QApplication.focusWidget()
+    return isinstance(w, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)) or \
+        isinstance(w, QComboBox) and w.isEditable()
+
+
+def stitch_icon(kind):
+    """El dibujo de cada puntada para la barra rápida."""
+    pm = QPixmap(48, 48)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    ink, acc = QColor("#33404d"), QColor("#c2413a")
+
+    def line(width, color=acc):
+        p.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+    if kind == "run":
+        line(4.5)
+        for x in (5, 19, 33):
+            p.drawLine(x, 24, x + 9, 24)
+    elif kind == "triple":
+        line(3.2)
+        for y in (16, 24, 32):
+            for x in (5, 19, 33):
+                p.drawLine(x, y, x + 9, y)
+    elif kind == "satin":
+        line(2.8)
+        for x in range(6, 45, 5):
+            p.drawLine(x, 14, x, 34)
+    elif kind == "zigzag":
+        line(3.2)
+        p.drawPolyline([QPointF(x, 12 if i % 2 else 36) for i, x in enumerate(range(5, 46, 8))])
+    elif kind == "estitch":
+        line(3.6)
+        p.drawLine(5, 35, 43, 35)
+        for x in (7, 19, 31, 43):
+            p.drawLine(x, 35, x, 12)
+    elif kind == "column":
+        path = QPainterPath()
+        path.addEllipse(QRectF(5, 9, 38, 30))
+        p.setClipPath(path)
+        line(3.4)
+        for x in range(-24, 56, 5):
+            p.drawLine(x, 44, x + 22, 4)
+        p.setClipping(False)
+        line(2, ink)
+        p.drawPath(path)
+    else:                               # tatami: filas con las puntadas alternadas
+        line(2.6)
+        for row, y in enumerate(range(11, 42, 6)):
+            for x in range(-4 + 8 * (row % 2), 44, 16):
+                p.drawLine(max(x, 7), y, max(min(x + 11, 41), 7), y)
+        line(2, ink)
+        p.drawRect(5, 7, 38, 34)
+    p.end()
+    return QIcon(pm)
 
 
 def swatch(color):
@@ -224,8 +352,14 @@ class Main(QMainWindow):
         self.fabric = self.custom = None        # tela del diseño y la última personalizada
         self.joins = None                       # remates y cortes del diseño; None = los de siempre
         self.hist, self.hi, self.saved = [E.dumps([])], 0, E.dumps([])
+        self.settings = QSettings("hilvan", "hilvan")
+        self.keyset = self.settings.value("atajos")
+        if self.keyset not in dict(KEYSETS):
+            self.keyset = "digitalizador"
+        self.keyed, self.plain, self.viewing = {}, [], []   # con tecla; todas; las que solo miran
         self.build_docks()
         self.build_actions()
+        self.build_stitch_bar()
         self.build_fabric_bar()
         self.stat = QLabel()
         self.statusBar().addPermanentWidget(self.stat)
@@ -234,12 +368,16 @@ class Main(QMainWindow):
         self.c.selected.connect(self.sync_sel)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self.tick)
+        self.c.mode_changed.connect(self.sync_modes)
         self.resize(1320, 820)
+        self.apply_keys()
         self.c.set_tool("select")
         self.refresh()
+        QApplication.instance().installEventFilter(self)
 
     # --- construcción
-    def act(self, menu, text, fn, key=None, check=None):
+    def act(self, menu, text, fn, key=None, check=None, name=None, view=False):
+        """Una acción de menú. `name` la une a la tabla de teclas; `view` = solo mira, no edita."""
         a = QAction(text, self)
         if key:
             a.setShortcut(QKeySequence(key))
@@ -249,7 +387,13 @@ class Main(QMainWindow):
             a.setCheckable(True)
             a.setChecked(check)
             a.toggled.connect(fn)
-        menu.addAction(a)
+        if menu is not None:
+            menu.addAction(a)
+        if name:
+            self.keyed[name] = a
+        self.plain.append(a)
+        if view:
+            self.viewing.append(a)
         return a
 
     def build_actions(self):
@@ -265,6 +409,7 @@ class Main(QMainWindow):
         self.act(m, "Exportar vista como PNG…", self.export_png)
         m.addSeparator()
         self.act(m, "Salir", self.close, "Ctrl+Q")
+
         m = mb.addMenu("&Editar")
         self.act(m, "Deshacer", lambda: self.step(-1), "Ctrl+Z")
         self.act(m, "Rehacer", lambda: self.step(1), "Ctrl+Y")
@@ -272,25 +417,110 @@ class Main(QMainWindow):
         self.act(m, "Copiar", self.copy, "Ctrl+C")
         self.act(m, "Pegar", self.paste, "Ctrl+V")
         self.act(m, "Duplicar", lambda: (self.copy(), self.paste()), "Ctrl+D")
-        self.act(m, "Seleccionar todo", self.select_all, "Ctrl+A")
-        self.act(m, "Eliminar", self.c.delete)
+        self.act(m, "Eliminar\tSupr", self.c.delete)
         m.addSeparator()
-        self.act(m, "Reflejar horizontal", lambda: self.mirror(-1, 1))
-        self.act(m, "Reflejar vertical", lambda: self.mirror(1, -1))
+        self.act(m, "Seleccionar todo", self.select_all, "Ctrl+A")
+        self.act(m, "Objeto siguiente", lambda: self.cycle(1), name="next")
+        self.act(m, "Objeto anterior", lambda: self.cycle(-1), name="prev")
+        self.act(m, "Quitar la selección", lambda: self.c.choose(None), name="deselect")
+        m.addSeparator()
+        self.act(m, "Agrupar", self.group, name="group")
+        self.act(m, "Desagrupar", self.ungroup, name="ungroup")
+        self.act(m, "Bloquear", self.lock_objects, name="lock")
+        self.act(m, "Desbloquear todo", self.unlock_all, name="unlock")
+        m.addSeparator()
+        self.act(m, "Reflejar horizontal", lambda: self.mirror(-1, 1), name="mirror_h")
+        self.act(m, "Reflejar vertical", lambda: self.mirror(1, -1), name="mirror_v")
         self.act(m, "Centrar en el bastidor", self.center, "Ctrl+M")
         m.addSeparator()
         self.act(m, "Remates y cortes…", self.edit_joins)
+        sm = m.addMenu("Atajos de teclado")
+        g = QActionGroup(self)
+        for key, label in KEYSETS:
+            a = self.act(sm, label, lambda key=key: self.set_keyset(key), view=True)
+            a.setCheckable(True)
+            a.setChecked(key == self.keyset)
+            g.addAction(a)
+        sm.addSeparator()
+        self.act(sm, "Tabla de teclas…", self.show_keys, view=True)
+
+        tools = mb.addMenu("&Herramientas")
+        self.tool_group = QActionGroup(self)
+        self.tool_actions = {}
+        for t, label in TOOLS:
+            a = QAction(tool_icon(t), label, self, checkable=True, checked=t == "select")
+            a.triggered.connect(lambda _, t=t: self.c.set_tool(t))
+            self.tool_group.addAction(a)
+            self.tool_actions[t] = self.keyed[t] = a
+            self.plain.append(a)
+        text = self.act(None, "Texto", self.text, name="text")
+        text.setIcon(tool_icon("text"))
+        for t in ("select", "nodes"):
+            tools.addAction(self.tool_actions[t])
+        tools.addSeparator()
+        tools.addAction(self.tool_actions["run"])
+        self.act(tools, "Corrido triple", lambda: self.draw_with("run", "triple"), name="draw_triple")
+        tools.addAction(self.tool_actions["satin"])
+        self.act(tools, "Satín por trazo", lambda: self.draw_with("fill", "column"), name="draw_column")
+        for t in ("rails", "fill", "rect", "ellipse"):
+            tools.addAction(self.tool_actions[t])
+        tools.addAction(text)
+        tools.addSeparator()
+        self.view_actions = {}
+        self.view_actions["measure"] = self.act(tools, "Medir distancia", lambda v: self.view_mode("measure", v),
+                                                check=False, name="measure", view=True)
+
+        m = mb.addMenu("&Puntada")
+        self.stitch_group = QActionGroup(self)
+        self.stitch_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
+        self.stitch_actions = {}
+        for section, items in STITCHES:
+            m.addSection(section)
+            for kind, short, label in items:
+                a = self.stitch_actions[kind] = QAction(stitch_icon(kind), label, self, checkable=True)
+                a.setIconText(short)
+                a.setToolTip(f"{label}: cambia lo seleccionado o lo próximo que dibujes")
+                a.triggered.connect(lambda _, k=kind: self.use_stitch(k))
+                self.stitch_group.addAction(a)
+                m.addAction(a)
+                self.plain.append(a)
+        m.addSeparator()
+        self.act(m, "Pasar a satín", self.to_satin, name="to_satin")
+        self.act(m, "Pasar a tatami", self.to_tatami, name="to_tatami")
+        self.act(m, "Refuerzo sí / no", self.toggle_underlay, name="underlay")
+        m.addSeparator()
+        self.act(m, "Recalcular puntadas", self.recalc, name="recalc")
+
         m = mb.addMenu("&Imagen")
         self.act(m, "Imagen de fondo para calcar…", self.load_image)
         self.act(m, "Mostrar imagen", self.show_image, check=True)
         self.act(m, "Quitar imagen", self.clear_image)
         m.addSeparator()
         self.act(m, "Digitalizar imagen automáticamente…", self.auto)
+
         m = mb.addMenu("&Ver")
-        self.act(m, "Vista realista", self.set_real, "T", True)
-        self.act(m, "Ver cortes y saltos", self.set_marks, "J", False)
-        self.act(m, "Ajustar al bastidor", lambda: self.c.fit(), "0")
-        self.act(m, "Ajustar a la selección", self.zoom_sel, "Z")
+        self.act(m, "Vista realista", self.set_real, check=True, name="real", view=True)
+        self.act(m, "Ver puntadas", self.set_stitches, check=True, name="stitches", view=True)
+        self.act(m, "Ver contornos", lambda v: self.set_view_flag("show_outlines", v), check=False,
+                 name="outlines", view=True)
+        self.act(m, "Ver puntos de aguja", lambda v: self.set_view_flag("show_needles", v), check=False,
+                 name="needles", view=True)
+        self.act(m, "Ver cortes y saltos", self.set_marks, check=False, name="marks", view=True)
+        self.act(m, "Cuadrícula", lambda v: self.set_view_flag("grid", v), check=True, name="grid", view=True)
+        m.addSeparator()
+        self.view_actions["zoombox"] = self.act(m, "Zoom con recuadro", lambda v: self.view_mode("zoombox", v),
+                                                check=False, name="zoombox", view=True)
+        self.act(m, "Acercar", lambda: self.c.zoom(1.25), name="zoom_in", view=True)
+        self.act(m, "Alejar", lambda: self.c.zoom(0.8), name="zoom_out", view=True)
+        self.act(m, "Tamaño real", self.c.actual_size, name="real_size", view=True)
+        self.act(m, "Ver todo", self.see_all, name="all", view=True)
+        self.act(m, "Ver la selección", self.zoom_sel, name="selection", view=True)
+        self.act(m, "Ajustar al bastidor", lambda: self.c.fit(), name="hoop", view=True)
+        self.view_actions["pan"] = self.act(m, "Mover la vista", lambda v: self.view_mode("pan", v),
+                                            check=False, name="pan", view=True)
+        m.addSeparator()
+        self.act(m, "Simulador", self.toggle_sim, name="sim", view=True)
+        m.addSeparator()
         hm = m.addMenu("Bastidor")
         g = QActionGroup(self)
         for h in HOOPS:
@@ -320,17 +550,22 @@ class Main(QMainWindow):
         self.tools = tb = QToolBar("Herramientas")
         tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         self.addToolBar(Qt.LeftToolBarArea, tb)
-        g = QActionGroup(self)
-        for t, label, key in TOOLS:
-            a = QAction(tool_icon(t), label, self, checkable=True, checked=t == "select")
-            a.setShortcut(key)
-            a.setToolTip(f"{label} ({key})")
-            a.triggered.connect(lambda _, t=t: self.c.set_tool(t))
-            g.addAction(a)
+        for a in self.tool_actions.values():
             tb.addAction(a)
-        a = QAction(tool_icon("text"), "Texto", self, shortcut="X")
-        a.triggered.connect(lambda *_: self.text())
-        tb.addAction(a)
+        tb.addAction(text)
+
+    def build_stitch_bar(self):
+        self.addToolBarBreak()
+        self.stitch_bar = bar = QToolBar("Puntadas")
+        bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        bar.setIconSize(QSize(24, 24))
+        self.addToolBar(Qt.TopToolBarArea, bar)
+        for i, (section, items) in enumerate(STITCHES):
+            if i:
+                bar.addSeparator()
+            bar.addWidget(QLabel(f" <b>{section}</b>  "))
+            for kind, *_ in items:
+                bar.addAction(self.stitch_actions[kind])
 
     def build_fabric_bar(self):
         self.addToolBarBreak()
@@ -382,13 +617,18 @@ class Main(QMainWindow):
             self.kind.addItem(n, k)
         self.rows = {"spacing": spin(0.2, 5, 0.4, 0.05), "length": spin(1, 7, 3.5),
                      "angle": spin(-90, 90, 0, 5, "°", 0), "width": spin(0.8, 25, 3, 0.2),
-                     "pull": spin(0, 1.5, 0.2, 0.05),
+                     "pull": spin(0, 1.5, 0.2, 0.05), "gap": spin(0.5, 10, E.GAP, 0.25),
                      "auto": QCheckBox("Separación automática"),
                      "closed": QCheckBox("Trazo cerrado")}
         f.addRow("Puntada", self.kind)
         for k, lab in (("spacing", "Separación"), ("length", "Largo"), ("angle", "Ángulo"),
-                       ("width", "Ancho"), ("pull", "Comp. de tirón")):
+                       ("width", "Ancho"), ("gap", "Separación"), ("pull", "Comp. de tirón")):
             f.addRow(lab, self.rows[k])
+        self.rows["gap"].setToolTip("Distancia entre un diente y el siguiente del mismo lado")
+        self.flip_side = QPushButton("Cambiar de lado")
+        self.flip_side.setToolTip("Pone los dientes de la puntada E al otro lado de la línea")
+        self.flip_side.clicked.connect(self.flip_teeth)
+        f.addRow(self.flip_side)
         f.addRow(self.rows["auto"])
         f.addRow(self.rows["closed"])
         self.fab_note = QLabel()
@@ -544,7 +784,7 @@ class Main(QMainWindow):
         if self.loading:
             return
         for o in self.c.sel:
-            if o.kind not in ("raw", "run"):
+            if o.kind != "raw" and o.kind not in E.LINE_KINDS:
                 # "min" es una condición del automático; puesto a mano se cose siempre
                 under = [{a: b for a, b in u.items() if a != "min"} for u in E.underlays(o)]
                 under[i][k] = v
@@ -605,7 +845,7 @@ class Main(QMainWindow):
 
     def follow_fabric(self):
         for o in self.c.sel:
-            if o.kind not in ("raw", "run"):
+            if o.kind != "raw" and o.kind not in E.LINE_KINDS:
                 E.follow_fabric(o)
         self.commit()
 
@@ -640,10 +880,15 @@ class Main(QMainWindow):
         self.sync_fabric()
         self.loading = True
         self.list.clear()
+        groups = list(dict.fromkeys(o.group for o in self.c.objs if o.group is not None))
         for i, o in enumerate(self.c.objs):
-            it = QListWidgetItem(swatch(o.color), f"{i + 1}. {o.name or 'Objeto'} · {KNAME[o.kind]}")
+            mark = f" · grupo {groups.index(o.group) + 1}" if o.group is not None else ""
+            it = QListWidgetItem(swatch(o.color), f"{i + 1}. {o.name or 'Objeto'} · {KNAME[o.kind]}{mark}"
+                                                  f"{' · bloqueado' if o.locked else ''}")
             it.setData(Qt.UserRole, i)
             it.setFlags((it.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsDropEnabled)
+            if o.locked:
+                it.setFlags(it.flags() & ~Qt.ItemIsSelectable)
             it.setCheckState(Qt.Checked if o.visible else Qt.Unchecked)
             self.list.addItem(it)
         self.loading = False
@@ -667,7 +912,7 @@ class Main(QMainWindow):
         o = self.c.sel[0] if self.c.sel else None
         on = bool(o) and o.kind != "raw"
         self.props.setEnabled(on)
-        follows = on and bool(self.fabric) and o.kind != "run"      # valores que vienen de la tela
+        follows = on and bool(self.fabric) and o.kind not in E.LINE_KINDS  # valores que vienen de la tela
         self.form.setRowVisible(self.fab_note, follows)
         self.form.setRowVisible(self.fab_reset, follows)
         if on:
@@ -681,8 +926,10 @@ class Main(QMainWindow):
                     "column": {"spacing", "auto", "pull"},
                     "satin": {"spacing", "auto", "width", "pull", "closed"},
                     "rails": {"spacing", "auto", "pull"},
-                    "run": {"length", "closed"}}[o.kind]
-            self.props.setTabEnabled(1, o.kind != "run")
+                    "run": {"length", "closed"}, "triple": {"length", "closed"},
+                    "zigzag": {"width", "gap", "closed"}, "estitch": {"width", "gap", "closed"}}[o.kind]
+            self.form.setRowVisible(self.flip_side, o.kind == "estitch")
+            self.props.setTabEnabled(1, o.kind not in E.LINE_KINDS)
             self.sync_under(o)
             self.sync_connections(o)
             for k, x in self.rows.items():
@@ -699,11 +946,18 @@ class Main(QMainWindow):
                                   f"Sigue la tela: {self.fabric_name()}.")
             self.fab_reset.setEnabled(any(E.hand_set(x) for x in self.c.sel))
         self.loading = False
+        self.sync_bar()
         self.c.update()
 
     def list_sel(self):
         if not self.loading:
-            self.c.sel = [self.c.objs[i.data(Qt.UserRole)] for i in self.list.selectedItems()]
+            old, new = self.c.sel, [self.c.objs[i.data(Qt.UserRole)] for i in self.list.selectedItems()]
+            # un grupo entra o sale entero: se toca uno y van todos
+            gone = {o.group for o in old if o.group is not None and not has(new, o)}
+            gone -= {o.group for o in new if not has(old, o)}
+            new = [o for o in new if o.group not in gone]
+            self.c.sel = new + [x for o in new for x in self.c.unit(o) if not has(new, x)]
+            self.c.sel = list({id(o): o for o in self.c.sel}.values())
             self.sync_sel()
 
     def item_changed(self, it):
@@ -719,13 +973,221 @@ class Main(QMainWindow):
         if self.loading:
             return
         for o in self.c.sel:
-            if k in ("kind", "closed") and "rails" in (o.kind, v):
+            if k == "kind":
+                E.convert(o, v)
                 continue
-            if o.kind != "raw" and not (k == "kind" and v == "column" and not o.closed):
+            if k == "closed" and o.kind == "rails":
+                continue
+            if o.kind != "raw":
                 if k in ("pull", "spacing"):        # desde ahora la tela ya no lo cambia
                     o.manual = sorted(E.manual_values(o) | {k})
                 setattr(o, k, v)
         self.commit()
+
+    def flip_teeth(self):
+        for o in self.c.sel:
+            if o.kind == "estitch":
+                o.flip = not o.flip
+        self.commit()
+
+    # --- puntadas
+    def say(self, text):
+        self.statusBar().showMessage(text, 8000)
+
+    def draw_with(self, tool, kind):
+        """Pone la herramienta de dibujo con una puntada distinta de la suya."""
+        self.c.set_tool(tool)
+        self.c.next_kind = kind
+        self.say(f"{KNAME[kind]}: {HINT[tool]}")
+        self.sync_bar()
+
+    def use_stitch(self, kind):
+        """Un clic en la barra: cambia lo seleccionado o, si no hay nada, lo próximo que se dibuje."""
+        c = self.c
+        c.setFocus()
+        if c.tool == "rails" and c.draft:       # cambiar de herramienta perdería los puntos
+            self.say("Termina la columna (Enter) o cancélala (Esc) antes de elegir otra puntada.")
+            self.sync_bar()
+            return
+        if c.sel and not c.draft:
+            done = [o for o in c.sel if E.convert(o, kind)]
+            if done:
+                self.commit()
+            if len(done) < len(c.sel):
+                self.say("La columna de dos lados y lo importado no cambian de puntada."
+                         if any(o.kind in ("raw", "rails") for o in c.sel) else
+                         "El satín de relleno necesita una figura cerrada." if kind == "column" else
+                         "El tatami necesita una figura, no una línea de dos puntos.")
+            if c.tool not in DRAWING:
+                self.sync_bar()
+                return
+        filled = kind in ("column", "fill")
+        if c.tool not in DRAWING or filled and c.tool in ("run", "satin"):
+            c.set_tool("fill" if filled else "satin" if kind == "satin" else "run", keep=c.tool in DRAWING)
+        c.next_kind = kind
+        if not c.sel or c.draft:
+            self.say(f"Lo próximo que dibujes irá en {self.stitch_actions[kind].text()}.")
+        self.sync_bar()
+
+    def sync_bar(self):
+        """Marca en la barra la puntada de lo seleccionado, o la de lo próximo."""
+        c = self.c
+        if c.sel and not c.draft:
+            kinds = {o.kind for o in c.sel}
+            now = kinds.pop() if len(kinds) == 1 else None
+        else:
+            now = c.next_kind or {"run": "run", "satin": "satin", "fill": "fill", "rect": "fill",
+                                  "ellipse": "fill"}.get(c.tool)
+        for kind, a in self.stitch_actions.items():
+            a.setChecked(kind == now)
+
+    def to_satin(self):
+        """Las figuras, a satín de relleno; las líneas, a satín de contorno."""
+        for o in self.c.sel:
+            if o.kind != "rails":           # ya es satín
+                E.convert(o, "column" if o.kind in ("fill", "column") and o.closed else "satin")
+        self.commit()
+
+    def to_tatami(self):
+        left = [o for o in self.c.sel if not E.convert(o, "fill")]
+        self.commit()
+        if left:
+            self.say("La columna de dos lados, lo importado y las líneas rectas no pasan a tatami.")
+
+    def toggle_underlay(self):
+        objs = [o for o in self.c.sel if o.kind != "raw" and o.kind not in E.LINE_KINDS]
+        if not objs:
+            self.say("Elige un relleno o un satín: los contornos no llevan refuerzo.")
+            return
+        on = any(u["on"] for o in objs for u in E.underlays(o))
+        for o in objs:
+            o.underlay = not on
+            if not on and not any(u["on"] for u in E.underlays(o)):
+                o.under1 = o.under2 = None
+        self.commit()
+        self.say("Refuerzo: no." if on else "Refuerzo: sí." if any(u["on"] for o in objs for u in E.underlays(o))
+                 else "Es demasiado fino para llevar refuerzo automático.")
+
+    def recalc(self):
+        E._cache.clear()
+        self.refresh()
+        self.say("Puntadas recalculadas.")
+
+    # --- selección, grupos y bloqueo
+    def cycle(self, step):
+        """Pasa al objeto (o grupo) siguiente en la secuencia de bordado."""
+        units = []
+        for o in self.c.objs:
+            if o.visible and not o.locked and not any(has(u, o) for u in units):
+                units.append(self.c.unit(o))
+        if not units:
+            return
+        now = next((i for i, u in enumerate(units) if self.c.sel and has(u, self.c.sel[0])), None)
+        self.c.sel = list(units[(0 if step > 0 else -1) if now is None else (now + step) % len(units)])
+        self.c.last_node = None
+        self.sync_sel()
+
+    def group(self):
+        if len(self.c.sel) < 2:
+            self.say("Elige dos o más objetos para agruparlos (Mayús y clic suma).")
+            return
+        number = max((o.group or 0 for o in self.c.objs), default=0) + 1
+        for o in self.c.sel:
+            o.group = number
+        self.commit()
+
+    def ungroup(self):
+        for o in self.c.sel:
+            o.group = None
+        self.commit()
+
+    def lock_objects(self):
+        if not self.c.sel:
+            return
+        for o in self.c.sel:
+            o.locked = True
+        self.c.sel = []
+        self.commit()
+
+    def unlock_all(self):
+        free = [o for o in self.c.objs if o.locked]
+        for o in free:
+            o.locked = False
+        if free:
+            self.c.sel = free
+        self.commit()
+
+    # --- teclas
+    def apply_keys(self):
+        for name, a in self.keyed.items():
+            keys = keys_of(name, self.keyset)
+            a.setShortcuts([QKeySequence(k) for k in keys])
+            label = next(r[2] for r in KEYS if r[0] == name)
+            a.setToolTip(f"{label} ({' o '.join(keys)})" if keys else label)
+        self.taken = {QKeySequence(k).toString() for name in self.keyed for k in keys_of(name, self.keyset)}
+        keys = keys_of("sim", self.keyset)
+        self.play.setToolTip(f"Simular el bordado ({keys[0]})" if keys else "Simular el bordado")
+
+    def set_keyset(self, key):
+        self.keyset = key
+        self.settings.setValue("atajos", key)
+        self.apply_keys()
+        self.say(f"Atajos de {dict(KEYSETS)[key]} activos.")
+
+    def keys_dialog(self):
+        """La tabla del juego de teclas activo."""
+        d = QDialog(self)
+        d.setWindowTitle(f"Tabla de teclas · {dict(KEYSETS)[self.keyset]}")
+        d.resize(460, 560)
+        v = QVBoxLayout(d)
+        tree = d.tree = QTreeWidget()
+        tree.setHeaderLabels(["Acción", "Tecla"])
+        tree.setRootIsDecorated(False)
+        rows = [(section, label, " o ".join(keys_of(name, self.keyset) + (["Esc"] if name == "deselect" else [])))
+                for name, section, label, *_ in KEYS] + FIXED_KEYS
+        for section in dict.fromkeys(r[0] for r in rows):
+            head = QTreeWidgetItem(tree, [section, ""])
+            f = head.font(0)
+            f.setBold(True)
+            head.setFont(0, f)
+            for _, label, keys in (r for r in rows if r[0] == section):
+                if keys:
+                    QTreeWidgetItem(head, ["    " + label, keys])
+            head.setExpanded(True)
+        tree.setColumnWidth(0, 270)
+        v.addWidget(tree)
+        note = QLabel("Las teclas no actúan mientras escribes en un campo. Se cambia de juego en "
+                      "Editar → Atajos de teclado.")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        b = QDialogButtonBox(QDialogButtonBox.Close)
+        b.button(QDialogButtonBox.Close).setText("Cerrar")
+        b.rejected.connect(d.reject)
+        v.addWidget(b)
+        return d
+
+    def show_keys(self):
+        self.keys_dialog().exec()
+
+    def eventFilter(self, obj, e):
+        """Con el teclado en un campo, ninguna tecla de acción actúa."""
+        t = e.type()
+        if t == QEvent.ShortcutOverride and typing():
+            key = QKeySequence(e.keyCombination()).toString()
+            if key.replace("Backtab", "Tab") in self.taken:
+                e.accept()
+                return True
+        elif t == QEvent.KeyRelease and e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
+            w = QApplication.focusWidget()
+            if obj is w and typing() and w.window() is self:
+                self.c.setFocus()           # dado Enter, las teclas vuelven al lienzo
+        return False
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.c.sim is None:
+            self.c.choose(None)
+        else:
+            super().keyPressEvent(e)
 
     def show_color(self):
         self.cur.setStyleSheet(f"background:{self.c.color};border:2px solid #33404d;border-radius:3px")
@@ -751,10 +1213,15 @@ class Main(QMainWindow):
         for o in self.clip:
             o.transform(lambda x, y: (x + 5, y + 5))
         if self.clip:
-            self.c.add(copy.deepcopy(self.clip))
+            new, numbers = copy.deepcopy(self.clip), {}
+            top = max((o.group or 0 for o in self.c.objs), default=0)
+            for o in new:                   # la copia de un grupo es otro grupo
+                if o.group is not None:
+                    o.group = numbers.setdefault(o.group, top + len(numbers) + 1)
+            self.c.add(new)
 
     def select_all(self):
-        self.c.sel = [o for o in self.c.objs if o.visible]
+        self.c.sel = [o for o in self.c.objs if o.visible and not o.locked]
         self.sync_sel()
 
     def mirror(self, sx, sy):
@@ -764,6 +1231,8 @@ class Main(QMainWindow):
             for o in self.c.sel:
                 o.transform(lambda x, y: (cx + (x - cx) * sx, cy + (y - cy) * sy))
                 o.angle = -o.angle
+                if o.kind == "estitch" and not o.closed:    # los dientes también se reflejan
+                    o.flip = not o.flip
             self.commit()
 
     def center(self):
@@ -779,8 +1248,9 @@ class Main(QMainWindow):
         t, fnt, h, bold = QLineEdit("Hola"), QFontComboBox(), spin(4, 200, 20, 1), QCheckBox()
         bold.setChecked(True)
         kind = QComboBox()
-        kind.addItem("Satín por trazo", "column")
-        kind.addItem("Relleno tatami", "fill")
+        for k in ("column", "fill", "run", "triple", "satin", "zigzag", "estitch"):
+            kind.addItem(KNAME[k], k)
+        kind.setCurrentIndex(max(kind.findData(self.c.next_kind), 0))
         if ask(self, "Texto", [("Texto", t), ("Fuente", fnt), ("Altura", h), ("Negrita", bold),
                                ("Puntada", kind)]):
             self.add_text(t.text(), fnt.currentFont().family(), h.value(), bold.isChecked(), kind.currentData())
@@ -820,6 +1290,44 @@ class Main(QMainWindow):
         if r:
             self.c.fit(r.adjusted(-1, -1, 1, 1))
 
+    def see_all(self):
+        """Todo el diseño en pantalla; sin nada, el bastidor."""
+        boxes = [o.bounds() for o in self.c.objs if o.visible]
+        if not boxes:
+            self.c.fit()
+            return
+        x0, y0, x1, y1 = (f(b[i] for b in boxes) for i, f in enumerate((min, min, max, max)))
+        self.c.fit(QRectF(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2))
+
+    def set_view_flag(self, name, v):
+        setattr(self.c, name, v)
+        self.c.dirty()
+
+    def set_stitches(self, v):
+        self.set_view_flag("show_stitches", v)
+        if not v and not self.c.show_outlines:
+            keys = keys_of("outlines", self.keyset)
+            self.say(f"Puntadas ocultas. Con {keys[0]} ves los contornos." if keys else
+                     "Puntadas ocultas. Puedes ver los contornos desde el menú Ver.")
+
+    def view_mode(self, mode, on):
+        if on:
+            self.c.set_view(mode)
+        elif self.c.view_mode == mode:
+            self.c.set_view(None)
+
+    def sync_modes(self):
+        for t, a in self.tool_actions.items():
+            a.setChecked(t == self.c.tool)
+        for mode, a in self.view_actions.items():
+            a.blockSignals(True)            # solo refleja lo que hace el lienzo
+            a.setChecked(mode == self.c.view_mode)
+            a.blockSignals(False)
+        self.sync_bar()
+
+    def toggle_sim(self):
+        self.stop_sim() if self.c.sim is not None else self.toggle_play()
+
     # --- simulador
     def toggle_play(self):
         if not self.c.flat:
@@ -835,13 +1343,12 @@ class Main(QMainWindow):
         self.lock(True)
 
     def lock(self, on):
-        """Durante la simulación no se edita."""
-        for d in [*self.findChildren(QDockWidget), self.tools, self.menuBar()]:
+        """Durante la simulación no se edita; mirar sí se puede."""
+        for d in [*self.findChildren(QDockWidget), self.tools, self.stitch_bar, self.fabric_bar]:
             d.setEnabled(not on)
-        for a in self.findChildren(QAction):
-            if not isinstance(a, QWidgetAction):     # los controles del simulador
+        for a in self.plain:
+            if a not in self.viewing:
                 a.setEnabled(not on)
-        self.fabric_bar.setEnabled(not on)
         self.stop.setEnabled(on)
         self.slider.setEnabled(on)
 

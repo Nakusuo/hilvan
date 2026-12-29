@@ -21,6 +21,10 @@ MAX_TRAVEL = 15.0   # recorrido interno máximo sin cortar hilo
 CURVE = 0.5         # cuánto se aprieta el satín en las curvas (medido con diseños de prueba)
 MAX_SATIN = 7.0     # satines más anchos se parten para que no se enganchen
 PULL, SPACING = 0.2, 0.38       # tirón y separación de un objeto recién creado
+GAP = 2.0                       # separación de los dientes del zigzag y de la puntada E
+# Puntadas que solo siguen una línea: sin refuerzo, sin tirón y sin valores de tela.
+LINE_KINDS = ("run", "triple", "zigzag", "estitch")
+CORNER = 0.6        # giro (radianes) a partir del cual un punto es una esquina
 
 # Remates y cortes. tie_in / tie_out: cuándo rematar al empezar y al terminar cada tramo;
 # count y length: cuántas puntadas y de qué largo; trim: se corta si el salto es mayor (mm),
@@ -53,7 +57,8 @@ FABRICS = {
 
 @dataclass
 class Obj:
-    kind: str = "fill"              # run | satin | column (satín por trazo) | rails (dos lados) | fill | raw
+    # run | triple | satin | zigzag | estitch | column (satín por trazo) | rails (dos lados) | fill | raw
+    kind: str = "fill"
     contours: list = field(default_factory=list)
     closed: bool = True
     color: str = "#c8102e"
@@ -61,7 +66,7 @@ class Obj:
     spacing: float = 0.38           # separación: tatami, entre filas de ida; satín, mismo lado
     length: float = 4.0             # largo de puntada
     angle: float = 0.0              # ángulo del relleno
-    width: float = 3.0              # ancho del satín
+    width: float = 3.0              # ancho del satín, del zigzag y de los dientes de la puntada E
     pull: float = 0.2               # compensación de tirón
     underlay: bool = True
     auto: bool = True               # satín: separación según el ancho
@@ -71,12 +76,18 @@ class Obj:
     manual: list = None             # "pull" / "spacing" puestos a mano; None = se deduce del valor
     cloth: dict = None              # tela del diseño que sigue este objeto (la pone apply_fabric)
     join: dict = None               # remates y cortes propios; None = los del diseño
+    gap: float = GAP                # zigzag y puntada E: distancia entre dientes
+    flip: bool = False              # puntada E: dientes al otro lado
+    group: int = None               # objetos con el mismo número se eligen juntos
+    locked: bool = False            # bloqueado: no se elige ni se mueve
 
     def bounds(self):
         pts = [p for c in self.contours for p in flatten(c, self.closed)]
         if not pts:
             return 0, 0, 0, 0
-        m = self.width / 2 if self.kind == "satin" else 0
+        m = self.width / 2 if self.kind in ("satin", "zigzag") else 0
+        if self.kind == "estitch" and (self.flip or not self.closed):      # en una figura, van hacia dentro
+            m = self.width
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         return min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
 
@@ -218,7 +229,7 @@ def row_spacing(o):
 
 def hand_set(o):
     """Lo que este objeto tiene ajustado a mano frente a la tela."""
-    if o.kind in ("raw", "run"):
+    if o.kind == "raw" or o.kind in LINE_KINDS:
         return []
     mine = manual_values(o)
     out = ["tirón"] if "pull" in mine else []
@@ -254,7 +265,8 @@ def underlays(o):
         auto = u(on, "borde", 2.2, 2.0, 0.35), u(on and bool(cloth["col"]), "zigzag", 5.0, cloth["col"] or 2.0, 0.35)
         if cloth["col"]:
             auto[1]["min"] = 2.0        # bajo un trazo muy fino el zigzag solo amontona
-    return tuple({**a, **(own or {})} for a, own in zip(auto, (o.under1, o.under2)))
+    off = {} if on else {"on": False}       # apagado entero: lo puesto a mano se guarda para cuando vuelva
+    return tuple({**a, **(own or {}), **off} for a, own in zip(auto, (o.under1, o.under2)))
 
 
 def _split(pts, length):
@@ -1376,6 +1388,225 @@ def gen_fill(o):
     return out
 
 
+# ------------------------------------------------------------ contornos: corrido triple, zigzag y puntada E
+def triple(pts):
+    """Cada puntada tres veces: adelante, atrás y adelante."""
+    out = list(pts[:1])
+    for a, b in zip(pts, pts[1:]):
+        out += [b, a, b]
+    return out
+
+
+def _legs(nodes, closed):
+    """La línea partida en sus esquinas: (tramos, giro al final de cada tramo, giro al empezar).
+
+    El giro es 0 donde no hay esquina y positivo cuando se dobla hacia el lado de la normal.
+    """
+    pts = []
+    for p in flatten(nodes, closed, 0.3):
+        if not pts or dist(p, pts[-1]) > 1e-3:
+            pts.append(p)
+    if closed and len(pts) > 2:
+        if dist(pts[0], pts[-1]) < 1e-3:
+            pts.pop()
+    else:
+        closed = False
+    n = len(pts)
+    if n < 2:
+        return [], [], 0.0, closed
+
+    def turn(i):
+        a, b, c = pts[i - 1], pts[i], pts[(i + 1) % n]
+        t = math.remainder(math.atan2(c[1] - b[1], c[0] - b[0]) - math.atan2(b[1] - a[1], b[0] - a[0]), math.tau)
+        return t if abs(t) > CORNER else 0.0
+
+    corners = {i: turn(i) for i in (range(n) if closed else range(1, n - 1))}
+    corners = {i: t for i, t in corners.items() if t}
+    if closed:
+        first = min(corners, default=0)         # un contorno cerrado empieza en una esquina
+        pts = pts[first:] + pts[:first] + [pts[first]]
+        corners = {(i - first) % n: t for i, t in corners.items()}
+        start = corners.get(0, 0.0)
+        cuts = sorted(i for i in corners if i) + [n]
+        ends = [corners.get(i % n, 0.0) for i in cuts]
+    else:
+        start = 0.0
+        cuts = sorted(corners) + [n - 1]
+        ends = [corners.get(i, 0.0) for i in cuts]
+    legs = [Walker(pts[i:j + 1], False) for i, j in zip([0] + cuts, cuts)]
+    return legs, ends, start, closed
+
+
+def _bend(w, s, total_closed=False):
+    """Cuánto dobla la línea en `s`: radianes por milímetro, con signo."""
+    a, b = max(s - 0.6, 0), min(s + 0.6, w.total)
+    if b - a < 1e-6:
+        return 0.0
+    (ax, ay), (bx, by) = w.normal(a, 0.4), w.normal(b, 0.4)
+    return math.atan2(ax * by - ay * bx, ax * bx + ay * by) / (b - a)
+
+
+def _miter(before, after):
+    """En una esquina: hacia dónde queda el pico (bisectriz) y cuánto se alarga."""
+    ax, ay = before.normal(before.total, 0.2)
+    bx, by = after.normal(0, 0.2)
+    d = math.hypot(ax + bx, ay + by)
+    if d < 1e-6:
+        return ax, ay, 1.0
+    cos_half = d / 2
+    return (ax + bx) / d, (ay + by) / d, min(1 / cos_half, 2.5)
+
+
+def _sign(v):
+    return 1 if v > 0 else -1
+
+
+def _beyond(w, s):
+    """La posición a `s` mm del comienzo del tramo; antes o después de él, sigue recto."""
+    if 0 <= s <= w.total:
+        return w.at(s)
+    end = 0 if s < 0 else w.total
+    (x, y), (nx, ny) = w.at(end), w.normal(end, 0.2)
+    return x + ny * (s - end), y - nx * (s - end)
+
+
+def _reach(turn, sg, half):
+    """Cuánto se alarga (o se acorta) el borde `sg` al llegar a una esquina para acabar en la bisectriz."""
+    if not turn:
+        return 0.0
+    t = half * math.tan(min(abs(turn), 2.2) / 2)        # en puntas muy agudas, la esquina queda cortada
+    return -t if _sign(turn) == sg else t
+
+
+def gen_zigzag(o, nodes):
+    """Picos a un lado y al otro de la línea; las esquinas quedan en inglete."""
+    legs, ends, start, closed = _legs(nodes, o.closed)
+    if not legs or sum(w.total for w in legs) < 0.5:
+        return []
+    half, step = o.width / 2, max(o.gap, 0.5) / 2
+    plan, side = [], None                   # (puntadas del tramo, lado en que empieza)
+    for k, w in enumerate(legs):
+        n = max(1, round(w.total / step))
+        need = -_sign(ends[k]) if ends[k] else 0            # en la esquina, el pico va por fuera
+        if side is None:
+            if start:
+                side = -_sign(start)
+            elif closed:
+                side, need = 1, 1                           # sin esquinas: cierra donde empezó
+                n = max(4, n)
+            else:
+                side = need * (-1) ** n if need else 1
+        if need:
+            even = need == side
+            if (n % 2 == 0) != even:
+                n += 1 if w.total / step >= n or n < 2 else -1
+            n = max(n, 2 if even else 1)
+        plan.append((n, side))
+        side *= (-1) ** n
+    out, inner = [], {1: None, -1: None}
+    for k, (w, (n, side)) in enumerate(zip(legs, plan)):
+        head = ends[k - 1] if k else start          # la esquina de la que sale este tramo
+        tail = ends[k]
+        for i in range(n + 1):
+            sg = side * (-1) ** i
+            a, b = -_reach(head, sg, half), w.total + _reach(tail, sg, half)
+            if b < a:
+                a = b = (a + b) / 2
+            s = a + (b - a) * i / n
+            near = min(max(s, 0), w.total)
+            (x, y), (nx, ny), bend = _beyond(w, s), w.normal(near, 0.6), _bend(w, near)
+            depth, curved = half, bend and _sign(bend) == sg
+            if curved:                              # curva cerrada: por dentro no pasa del centro
+                depth = min(half, 0.9 / abs(bend))
+            p = x + nx * depth * sg, y + ny * depth * sg
+            if curved:                              # y no amontona agujeros: alterna puntadas cortas
+                if inner[sg] and dist(p, inner[sg]) < 0.5:
+                    p, inner[sg] = (x + nx * depth * sg * 0.55, y + ny * depth * sg * 0.55), None
+                else:
+                    inner[sg] = p
+            if not out or dist(out[-1], p) >= 0.25:
+                out.append(p)
+    return [_split(out, MAX_SATIN)]
+
+
+def gen_estitch(o, nodes, side):
+    """La línea cosida y, cada cierta distancia, un diente de ida y vuelta hacia el lado `side`."""
+    legs, ends, start, closed = _legs(nodes, o.closed)
+    if not legs or sum(w.total for w in legs) < 0.5:
+        return []
+    width, gap = o.width, max(o.gap, 0.5)
+    out = [legs[0].at(0)]
+    for k, w in enumerate(legs):
+        head = ends[k - 1] if k else start
+        tail = ends[k]
+        n = max(1, round(w.total / gap))
+        last = 0.0
+        for i in range(0 if not k else 1, n + 1):
+            s = w.total * i / n
+            m = max(1, math.ceil((s - last) / 2.5))        # la línea de base sigue la curva
+            out += [w.at(last + (s - last) * j / m) for j in range(1, m + 1) if s > last]
+            last = s
+            if closed and k == len(legs) - 1 and i == n:
+                break                                       # ese diente ya se cosió al empezar
+            x, y = w.at(s)
+            if i == 0 and head or i == n and tail:
+                before, after = (legs[k - 1], w) if i == 0 else (w, legs[(k + 1) % len(legs)])
+                nx, ny, far = _miter(before, after)
+                depth = width * min(far, 1.6)
+            else:
+                nx, ny = w.normal(s, 0.6)
+                depth = width
+                # por dentro de una esquina el diente acaba en la bisectriz; si queda muy corto, sobra
+                for turn, d in ((head, s), (tail, w.total - s)):
+                    if turn and _sign(turn) == side:
+                        depth = min(depth, d / math.tan(min(abs(turn), 2.2) / 2))
+                if depth < width * 0.6:
+                    depth = 0
+                bend = _bend(w, s)
+                if bend and _sign(bend) == side:
+                    depth = min(depth, 0.75 / abs(bend))
+            if depth < 0.4:
+                continue
+            tip = (x + nx * depth * side, y + ny * depth * side)
+            base = out[-1]
+            out += _split([base, tip], MAX_SATIN)[1:] + _split([tip, base], MAX_SATIN)[1:]
+    return [out]
+
+
+def teeth_sides(o):
+    """Hacia qué lado van los dientes de cada contorno: en una figura cerrada, hacia dentro."""
+    shapes = [flatten(c, o.closed) for c in o.contours]
+    sides = []
+    for i, pts in enumerate(shapes):
+        side = 1                            # línea abierta: a la derecha según se dibujó
+        if o.closed and len(pts) > 2:
+            area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+            side = 1 if area > 0 else -1
+            inside = sum(len(other) > 2 and Polygon(other).buffer(0).contains(Point(pts[0]))
+                         for j, other in enumerate(shapes) if j != i)
+            if inside % 2:                  # es un hueco: hacia fuera de él, donde hay tela del diseño
+                side = -side
+        sides.append(-side if o.flip else side)
+    return sides
+
+
+def convert(o, kind):
+    """Cambia la puntada de un objeto. Devuelve False si con su forma no se puede."""
+    if o.kind == "raw" or "rails" in (o.kind, kind) and o.kind != kind:
+        return False
+    if kind == "column" and not o.closed:
+        return False
+    if kind == "fill" and not any(len(flatten(c, o.closed)) > 2 for c in o.contours):
+        return False
+    # un corrido con el largo de un relleno dibuja mal las curvas, y al revés
+    if kind in ("run", "triple") and o.kind not in ("run", "triple") and o.length == 4.0:
+        o.length = 2.5
+    elif kind == "fill" and o.kind in ("run", "triple") and o.length == 2.5:
+        o.length = 4.0
+    o.kind = kind
+    return True
+
+
 # ------------------------------------------------------------ general
 def _clean(path, least=0.25):
     out = path[:1]
@@ -1407,7 +1638,7 @@ _cache = {}
 def sew(o):
     """Los tramos que cose un objeto, todavía sin remates."""
     key = json.dumps([o.kind, o.contours, o.closed, o.spacing, o.length, o.angle,
-                      o.width, o.pull, o.underlay, o.auto, o.under1, o.under2, o.manual, o.cloth])
+                      o.width, o.pull, o.underlay, o.auto, o.under1, o.under2, o.manual, o.cloth, o.gap, o.flip])
     if key in _cache:
         return _cache[key]
     if o.kind == "raw":
@@ -1421,9 +1652,15 @@ def sew(o):
             paths = gen_rails(o)
         elif o.kind == "satin":
             paths = [p for c in o.contours for p in gen_satin(o, flatten(c, o.closed))]
+        elif o.kind == "zigzag":
+            paths = [p for c in o.contours for p in gen_zigzag(o, c)]
+        elif o.kind == "estitch":
+            paths = [p for c, side in zip(o.contours, teeth_sides(o)) for p in gen_estitch(o, c, side)]
         else:
             paths = [run_along(flatten(c, o.closed), o.length) for c in o.contours]
         res = [p for p in (_clean(q, 0.4 if o.kind == "fill" else 0.25) for q in paths) if len(p) > 1]
+        if o.kind == "triple":
+            res = [triple(p) for p in res]
     if len(_cache) > 800:
         _cache.clear()
     _cache[key] = res
@@ -1762,8 +1999,9 @@ def dumps(objs, cloth=None, joins=None):
     for o in objs:
         d = asdict(o)
         del d["cloth"]
-        for k in ("manual", "join"):        # solo si hay algo que decir
-            if d[k] is None:
+        for k, plain in (("manual", None), ("join", None), ("gap", GAP), ("flip", False), ("group", None),
+                         ("locked", False)):        # solo si hay algo que decir
+            if d[k] == plain:
                 del d[k]
         items.append(d)
     data = {"app": "hilvan", "version": 1, "objects": items}

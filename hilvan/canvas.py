@@ -3,7 +3,7 @@ import copy
 import math
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 from shapely.geometry import LineString, Point
 
@@ -20,7 +20,14 @@ HINT = {
              "Retroceso borra, Esc cancela.",
     "run": DRAW, "satin": "Dibuja el eje de la columna. " + DRAW, "fill": "Dibuja el contorno. " + DRAW,
     "rect": "Arrastra para dibujar un rectángulo.", "ellipse": "Arrastra para dibujar una elipse.",
+    "pan": "Arrastra para mover la vista. Esc para salir.",
+    "zoombox": "Arrastra un recuadro sobre lo que quieres ver de cerca. Esc para salir.",
+    "measure": "Clic en un punto y luego en otro para medir. Esc para salir.",
 }
+# nombre que recibe lo que se dibuja con cada puntada
+NAMES = {"run": "Corrido", "triple": "Corrido triple", "satin": "Satín", "zigzag": "Zigzag", "estitch": "Puntada E",
+         "column": "Satín por trazo", "fill": "Relleno"}
+DRAWING = ("run", "satin", "fill", "rect", "ellipse")       # herramientas que admiten otra puntada
 
 
 def cut_mark(p, q):
@@ -47,6 +54,7 @@ class Canvas(QWidget):
     changed = Signal()
     selected = Signal()
     info = Signal(str)
+    mode_changed = Signal()             # otra herramienta o forma de mirar
 
     def __init__(self):
         super().__init__()
@@ -63,6 +71,11 @@ class Canvas(QWidget):
         self.flat, self.pm, self.sim, self.drawn = [], None, None, 0
         self.joins, self.marks = None, False        # remates del diseño; ¿se ven cortes y saltos?
         self.cuts, self.jumps = [], []
+        self.next_kind = None           # puntada elegida para lo próximo; None = la de la herramienta
+        self.view_mode = None           # pan | zoombox | measure; no interrumpe lo que se está dibujando
+        self.ruler, self.zbox = [], None
+        self.show_stitches, self.show_outlines, self.show_needles, self.grid = True, False, False, True
+        self.needles = None             # (puntadas contadas, sus pinchazos)
 
     # --- coordenadas
     def to_mm(self, p):
@@ -73,6 +86,7 @@ class Canvas(QWidget):
 
     def dirty(self):
         self.pm = None
+        self.needles = None
         self.drawn = 0
         self.update()
 
@@ -101,6 +115,32 @@ class Canvas(QWidget):
         self.z = max(0.2, min(self.width() / (r.width() * 1.1), self.height() / (r.height() * 1.1)))
         self.off = QPointF(self.width() / 2, self.height() / 2) - r.center() * self.z
         self.dirty()
+
+    def zoom(self, factor, at=None):
+        """Acerca o aleja sin mover el punto `at` (por defecto, el centro)."""
+        at = at if at is not None else QPointF(self.width() / 2, self.height() / 2)
+        f = min(max(self.z * factor, 0.2), 120) / self.z
+        self.off = at + (self.off - at) * f
+        self.z *= f
+        self.touched = True
+        self.dirty()
+
+    def actual_size(self):
+        """Un milímetro del diseño mide un milímetro en la pantalla (según lo que ella declara)."""
+        dpi = self.screen().physicalDotsPerInch()
+        self.zoom((dpi if 50 <= dpi <= 400 else 96) / 25.4 / self.z)
+
+    def set_view(self, mode):
+        self.view_mode, self.ruler, self.zbox = mode, [], None
+        self.set_cursor()
+        self.info.emit(HINT.get(mode or self.tool, ""))
+        self.mode_changed.emit()
+        self.setFocus()
+        self.update()
+
+    def set_cursor(self):
+        self.setCursor(Qt.OpenHandCursor if self.view_mode == "pan" else
+                       Qt.ArrowCursor if not self.view_mode and self.tool in ("select", "nodes") else Qt.CrossCursor)
 
     def resizeEvent(self, _):
         self.dirty() if self.touched else self.fit()
@@ -162,7 +202,7 @@ class Canvas(QWidget):
                          QRectF(self.image.rect()))
             p.setOpacity(1)
         for step, col in ((2, "#ecebe6"), (10, "#d3d5d4")):
-            if step * self.z < 7:
+            if not self.grid or step * self.z < 7:
                 continue
             p.setPen(QPen(QColor(col), 0))
             for i in range(-int(w / 2 // step), int(w / 2 // step) + 1):
@@ -229,7 +269,8 @@ class Canvas(QWidget):
             p = QPainter(self.pm)
             p.setTransform(self.view(), True)
         if n > self.drawn:
-            self.draw_stitches(p, self.drawn, n)
+            if self.show_stitches:
+                self.draw_stitches(p, self.drawn, n)
             self.drawn = n
         p.end()
         p = QPainter(self)
@@ -244,6 +285,10 @@ class Canvas(QWidget):
                 q = v.map(QPointF(nd[0], nd[1]))
                 (p.drawEllipse if nd[2] else p.drawRect)(QRectF(q.x() - 4, q.y() - 4, 8, 8))
 
+        if self.show_outlines:
+            self.draw_outlines(p)
+        if self.show_needles:
+            self.draw_needles(p, n)
         if self.marks or self.sim is not None:     # el simulador siempre enseña los saltos
             self.draw_cuts(p, n)
         if self.sim is not None:
@@ -253,6 +298,7 @@ class Canvas(QWidget):
                 p.drawEllipse(q, 7, 7)
                 p.drawLine(q - QPointF(12, 0), q + QPointF(12, 0))
                 p.drawLine(q - QPointF(0, 12), q + QPointF(0, 12))
+            self.draw_view_tool(p)
             return
         for o in self.sel:
             p.setPen(QPen(blue, 1.4))
@@ -298,6 +344,55 @@ class Canvas(QWidget):
             p.drawPath(v.map(path))
             if not box:
                 marks(self.draft)
+        self.draw_view_tool(p)
+
+    def draw_outlines(self, p):
+        """El dibujo de cada objeto, tal como se trazó."""
+        v = self.view()
+        p.setBrush(Qt.NoBrush)
+        for o in self.objs:
+            if o.visible:
+                c = QColor(o.color)
+                p.setPen(QPen(c.darker(130) if c.lightness() < 200 else QColor("#7d8891"), 1.3))
+                p.drawPath(v.map(self.outline(o)))
+
+    def draw_needles(self, p, n):
+        """Cada lugar donde entra la aguja, hasta la puntada `n`."""
+        if self.needles is None or self.needles[0] != n:
+            pts = [QPointF(*s[4:6]) for s in self.flat[:n]]
+            if pts:
+                pts.append(QPointF(*self.flat[0][2:4]))
+            self.needles = n, QPolygonF(self.view().map(QPolygonF(pts)))
+        for pen in (QPen(QColor("white"), 4.4, Qt.SolidLine, Qt.RoundCap),
+                    QPen(QColor("#111111"), 2.6, Qt.SolidLine, Qt.RoundCap)):
+            p.setPen(pen)
+            p.drawPoints(self.needles[1])
+
+    def draw_view_tool(self, p):
+        """La regla y el recuadro de zoom."""
+        if self.zbox:
+            p.setPen(QPen(QColor("#0b6bcb"), 1.4, Qt.DashLine))
+            p.setBrush(QColor(11, 107, 203, 30))
+            p.drawRect(QRectF(*self.zbox).normalized())
+        if not self.ruler:
+            return
+        a = self.ruler[0]
+        b = self.ruler[1] if len(self.ruler) > 1 else (self.mouse.x(), self.mouse.y())
+        qa, qb = self.view().map(QPointF(*a)), self.view().map(QPointF(*b))
+        for pen in (QPen(QColor("white"), 4), QPen(QColor("#0b6bcb"), 1.8)):
+            p.setPen(pen)
+            p.drawLine(qa, qb)
+            for q in (qa, qb):
+                p.drawLine(q - QPointF(6, 0), q + QPointF(6, 0))
+                p.drawLine(q - QPointF(0, 6), q + QPointF(0, 6))
+        text = f"{E.dist(a, b):.2f} mm"
+        box = QRectF(p.fontMetrics().boundingRect(text)).adjusted(-7, -4, 7, 4)
+        box.moveCenter((qa + qb) / 2 - QPointF(0, 16))
+        p.setPen(QPen(QColor("#0b6bcb"), 1.2))
+        p.setBrush(QColor("white"))
+        p.drawRoundedRect(box, 3, 3)
+        p.setPen(QColor("#1d2329"))
+        p.drawText(box, Qt.AlignCenter, text)
 
     def paint_rails_draft(self, p):
         """Los dos bordes y las parejas de la columna que se está dibujando."""
@@ -334,10 +429,17 @@ class Canvas(QWidget):
                        if turned else HINT["rails"])
 
     # --- interacción
-    def set_tool(self, t):
-        self.tool, self.draft = t, []
-        self.setCursor(Qt.ArrowCursor if t in ("select", "nodes") else Qt.CrossCursor)
+    def set_tool(self, t, keep=False):
+        """Cambia de herramienta. `keep` conserva los puntos que ya se habían puesto."""
+        self.tool = t
+        if not keep:
+            self.draft = []
+        if t in ("run", "satin", "rails", "fill"):      # cada una dibuja con su propia puntada
+            self.next_kind = None
+        self.view_mode, self.ruler, self.zbox = None, [], None
+        self.set_cursor()
         self.info.emit(HINT.get(t, ""))
+        self.mode_changed.emit()
         self.setFocus()
         self.update()
 
@@ -345,7 +447,7 @@ class Canvas(QWidget):
         tol = 5 / self.z
         for o in reversed(self.objs):
             x0, y0, x1, y1 = o.bounds()
-            if not o.visible or not (x0 - tol <= mm[0] <= x1 + tol and y0 - tol <= mm[1] <= y1 + tol):
+            if not o.visible or o.locked or not (x0 - tol <= mm[0] <= x1 + tol and y0 - tol <= mm[1] <= y1 + tol):
                 continue
             if o.kind == "raw":
                 if any(abs(a[0] - mm[0]) < tol + 1 and abs(a[1] - mm[1]) < tol + 1
@@ -354,7 +456,7 @@ class Canvas(QWidget):
                 continue
             if o.kind in ("fill", "column", "rails") and self.outline(o).contains(QPointF(*mm)):
                 return o
-            m = tol + (o.width / 2 if o.kind == "satin" else 0)
+            m = tol + (o.width / 2 if o.kind in ("satin", "zigzag") else o.width if o.kind == "estitch" else 0)
             for c in o.contours:
                 pts = E.flatten(c, o.closed)
                 if len(pts) > 1 and LineString(pts).distance(Point(mm)) < m:
@@ -373,6 +475,21 @@ class Canvas(QWidget):
         pos, mm = e.position(), self.to_mm(e.position())
         if e.button() == Qt.MiddleButton or e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier:
             self.drag = ("pan", pos, QPointF(self.off))
+            return
+        if self.view_mode:
+            if e.button() != Qt.LeftButton:
+                return
+            if self.view_mode == "pan":
+                self.drag = ("pan", pos, QPointF(self.off))
+                self.setCursor(Qt.ClosedHandCursor)
+            elif self.view_mode == "zoombox":
+                self.drag, self.zbox = ("zoom", pos), (pos, pos)
+            else:
+                self.ruler = (self.ruler if len(self.ruler) == 1 else []) + [mm]
+                self.mouse = QPointF(*mm)
+                if len(self.ruler) == 2:
+                    self.info.emit(f"Distancia: {E.dist(*self.ruler):.2f} mm. Otro clic empieza una medida nueva.")
+            self.update()
             return
         if self.sim is not None:
             return
@@ -404,19 +521,34 @@ class Canvas(QWidget):
                 self.drag = ("move", mm, copy.deepcopy(self.sel), self.sel_rect(), False)
         self.update()
 
+    def unit(self, o):
+        """El objeto y los de su grupo, que se eligen juntos."""
+        if o.group is None:
+            return [o]
+        return [o] + [x for x in self.objs if x is not o and x.group == o.group and not x.locked]
+
     def choose(self, o, mods=Qt.NoModifier):
+        unit = self.unit(o) if o else []
         if mods & Qt.ShiftModifier and o:
-            self.sel = [x for x in self.sel if x is not o] if has(self.sel, o) else self.sel + [o]
+            self.sel = ([x for x in self.sel if not has(unit, x)] if has(self.sel, o) else
+                        self.sel + [x for x in unit if not has(self.sel, x)])
         else:
-            self.sel = [o] if o else []
+            self.sel = unit
         self.last_node = None
         self.selected.emit()
 
     def mouseMoveEvent(self, e):
         mm = self.to_mm(e.position())
         self.mouse = QPointF(*mm)
+        if len(self.ruler) == 1:
+            self.info.emit(f"Distancia: {E.dist(self.ruler[0], mm):.2f} mm")
+            self.update()
         if self.drag:
             k = self.drag[0]
+            if k == "zoom":
+                self.zbox = (self.drag[1], e.position())
+                self.update()
+                return
             if k == "pan":
                 self.off = self.drag[2] + e.position() - self.drag[1]
                 self.touched = True
@@ -483,6 +615,17 @@ class Canvas(QWidget):
 
     def mouseReleaseEvent(self, e):
         d, self.drag = self.drag, None
+        if self.view_mode:
+            if d and d[0] == "zoom":
+                start, end = d[1], e.position()
+                self.set_view(None)
+                if abs(end.x() - start.x()) > 8 and abs(end.y() - start.y()) > 8:
+                    self.fit(QRectF(QPointF(*self.to_mm(start)), QPointF(*self.to_mm(end))).normalized())
+                else:                           # un clic sin arrastrar: el doble de cerca ahí
+                    self.zoom(2, end)
+            else:
+                self.set_cursor()
+            return
         if d and (d[0] == "node" or len(d) == 5 and d[4]):
             self.changed.emit()
         elif self.draft and self.tool in ("rect", "ellipse"):
@@ -496,11 +639,15 @@ class Canvas(QWidget):
                     cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
                     c = [[cx + rx * math.cos(a * math.pi / 6), cy + ry * math.sin(a * math.pi / 6), 1]
                          for a in range(12)]
-                self.add([E.Obj("fill", [c], True, self.color,
-                                "Rectángulo" if self.tool == "rect" else "Elipse")])
+                kind = self.next_kind or "fill"
+                self.add([E.Obj(kind, [c], True, self.color, "Rectángulo" if self.tool == "rect" else "Elipse",
+                                length=2.5 if kind in ("run", "triple") else 4.0)])
         self.update()
 
     def mouseDoubleClickEvent(self, e):
+        if self.view_mode:                  # el segundo clic cuenta como uno más
+            self.mousePressEvent(e)
+            return
         if self.sim is not None:
             return
         if self.tool in ("run", "satin", "fill"):
@@ -563,9 +710,9 @@ class Canvas(QWidget):
         d, self.draft = self.draft, []
         d = [n for i, n in enumerate(d) if i == 0 or E.dist(n, d[i - 1]) > 2 / self.z]
         if len(d) >= (3 if self.tool == "fill" else 2):
-            self.add([E.Obj(self.tool, [d], self.tool == "fill", self.color,
-                            {"run": "Corrido", "satin": "Satín", "fill": "Relleno"}[self.tool],
-                            length=2.5 if self.tool == "run" else 4.0)])
+            kind = self.next_kind or self.tool
+            self.add([E.Obj(kind, [d], self.tool == "fill", self.color, NAMES[kind],
+                            length=2.5 if kind in ("run", "triple") else 4.0)])
         self.update()
 
     def delete(self):
@@ -584,6 +731,9 @@ class Canvas(QWidget):
 
     def keyPressEvent(self, e):
         k = e.key()
+        if k == Qt.Key_Escape and self.view_mode:
+            self.set_view(None)
+            return
         if self.sim is not None:
             return
         if k in (Qt.Key_Return, Qt.Key_Enter):
@@ -607,7 +757,7 @@ class Canvas(QWidget):
         self.update()
 
     def wheelEvent(self, e):
-        f = min(max(self.z * 1.0015 ** e.angleDelta().y(), 0.5), 120) / self.z
+        f = min(max(self.z * 1.0015 ** e.angleDelta().y(), min(0.5, self.z)), 120) / self.z
         self.off = e.position() + (self.off - e.position()) * f
         self.z *= f
         self.touched = True
