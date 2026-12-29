@@ -49,7 +49,7 @@ El medidor clasifica el satín de 10 mm como "tatami", porque está partido; ah�
 
 ## Funciones que faltan, en orden sugerido
 
-1. Tipos de refuerzo: borde, zigzag, doble zigzag y tatami
+1. Refuerzo de doble zigzag
 2. Corrido triple, zigzag y puntada E
 3. Orden automático de tramos (ramificado)
 4. Aplique
