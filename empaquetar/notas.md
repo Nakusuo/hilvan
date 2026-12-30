@@ -1,6 +1,6 @@
 Todo incluido: no hace falta tener Python ni instalar nada más. Para PC de 64 bits (x86_64).
 
-**La forma más fácil, en cualquier distribución.** Abre una terminal y pega:
+**La forma más fácil, en cualquier distribución (CachyOS, Arch, Fedora, Ubuntu…).** Abre una terminal y pega:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/Nakusuo/hilvan/main/instalar.sh | sh

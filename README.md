@@ -23,9 +23,9 @@
 
 ## Instalar en Linux
 
-Trae todo incluido: **no necesitas Python ni instalar nada más**. Es para PC de 64 bits (x86_64).
+Trae todo incluido: **no necesitas Python ni instalar nada más**. Es para PC de 64 bits (x86_64) con Ubuntu 20.04, Debian 11 o una distribución de 2020 en adelante.
 
-**La forma más fácil, en cualquier distribución.** Abre una terminal y pega:
+**La forma más fácil, en cualquier distribución (CachyOS, Arch, Fedora, Ubuntu…).** Abre una terminal y pega:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nakusuo/hilvan/main/instalar.sh | sh

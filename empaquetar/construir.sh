@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Construye los paquetes de Linux: hilvan-linux-x86_64.tar.gz, hilvan_amd64.deb y Hilvan-x86_64.AppImage.
+# Hace falta python3, dpkg-deb y mksquashfs.
 # Uso: empaquetar/construir.sh VERSION PYTHON.tar.gz RUNTIME_APPIMAGE CARPETA_SALIDA
 set -euo pipefail
 VERSION="$1"; PYTHON="$(readlink -f "$2")"; RUNTIME="$(readlink -f "$3")"
@@ -9,12 +10,13 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 H="$T/hilvan-linux-x86_64"
 mkdir -p "$H/app"
 
+python3 empaquetar/bibliotecas.py "$T/apoyo"
 tar xzf "$PYTHON" -C "$H"                     # deja $H/python
 "$H/python/bin/python3" -m pip install -q --no-cache-dir --only-binary=:all: --no-compile \
   --disable-pip-version-check --root-user-action=ignore -r empaquetar/requisitos.txt
 cp -r hilvan "$H/app/hilvan"
 find "$H" -name __pycache__ -prune -exec rm -rf {} +
-"$H/python/bin/python3" -B empaquetar/podar.py "$H"
+"$H/python/bin/python3" -B empaquetar/podar.py "$H" "$T/apoyo"
 "$H/python/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$H/python/lib" "$H/app" || true
 install -m755 empaquetar/hilvan "$H/hilvan"
 install -m644 empaquetar/inicio.py empaquetar/hilvan.desktop hilvan/icono.png "$H/"
@@ -39,7 +41,7 @@ Maintainer: Nakusuo <165285786+Nakusuo@users.noreply.github.com>
 Section: graphics
 Priority: optional
 Installed-Size: $(du -sk "$D/opt" | cut -f1)
-Depends: libc6 (>= 2.28)
+Depends: libc6 (>= 2.31)
 Homepage: https://github.com/Nakusuo/hilvan
 Description: Programa de bordado
  Dibuja o importa un diseño, lo convierte en puntadas y lo exporta a la bordadora

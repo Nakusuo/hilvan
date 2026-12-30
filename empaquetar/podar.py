@@ -6,7 +6,8 @@ import shutil
 import subprocess
 import sys
 
-root = os.path.abspath(sys.argv[1])
+root, extra = os.path.abspath(sys.argv[1]), os.path.realpath(sys.argv[2])
+EXTRA = ":".join(f"{extra}/{d}" for d in ("usr/lib/x86_64-linux-gnu", "lib/x86_64-linux-gnu"))
 site = glob.glob(root + "/python/lib/python3.*/site-packages")[0]
 qt = site + "/PySide6"
 
@@ -52,7 +53,8 @@ for path in glob.glob(site + "/numpy/**/tests", recursive=True) + glob.glob(site
 
 
 def needs(path):
-    out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
+    out = subprocess.run(["ldd", path], capture_output=True, text=True,
+                         env={**os.environ, "LD_LIBRARY_PATH": EXTRA, "LD_PRELOAD": ""}).stdout
     return {m[1]: m[2] for m in re.finditer(r"(\S+) => (\S+)", out)}
 
 
@@ -84,7 +86,11 @@ for path in list(binaries()):
     for name, target in needs(path).items():
         if target == "not":
             bad.setdefault(name, path)
-        elif not target.startswith(root) and not glibc.match(name):
+        elif target.startswith("/") and not target.startswith(root) and not glibc.match(name) \
+                and not os.path.basename(name).startswith("stops-python"):
+            if not os.path.realpath(target).startswith(extra):
+                bad.setdefault(name, path)      # vendría de este equipo, no de las bibliotecas de apoyo
+                continue
             shutil.copy(os.path.realpath(target), f"{root}/lib/{name}")
 if bad:
     sys.exit(f"Faltan bibliotecas al construir: {bad}")
