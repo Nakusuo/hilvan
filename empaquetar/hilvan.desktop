@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hilván
+GenericName=Programa de bordado
+Comment=Dibuja, digitaliza y exporta bordados
+Exec=hilvan %f
+Icon=hilvan
+Terminal=false
+Categories=Graphics;
+Keywords=bordado;embroidery;DST;PES;JEF;
+StartupWMClass=hilvan

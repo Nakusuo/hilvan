@@ -3,7 +3,8 @@ import copy
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (QEvent, QLibraryInfo, QPointF, QRectF, QSettings, QSize, Qt, QTimer, QTranslator,
+                            Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QColorDialog, QComboBox,
@@ -1517,6 +1518,10 @@ def main():
     app.setApplicationName("Hilván")
     app.setDesktopFileName("hilvan")
     app.setStyle("Fusion")
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icono.png")))
+    es = QTranslator(app)       # los botones propios de Qt (Aceptar, Cancelar…) también en español
+    if es.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(es)
     w = Main()
     w.show()
     if len(sys.argv) > 1:

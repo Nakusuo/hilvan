@@ -1,0 +1,7 @@
+*.sh text eol=lf
+empaquetar/hilvan text eol=lf
+*.desktop text eol=lf
+*.yml text eol=lf
+*.png binary
+*.dst binary
+*.DST binary

@@ -5,7 +5,7 @@
 ![Editor de Hilván con letras, rellenos, una hoja y satines](docs/editor.png)
 
 > [!WARNING]
-> Versión 0.1, en desarrollo. Los archivos exportados se comprobaron leyéndolos de vuelta en el ordenador, pero
+> Versión 0.2, en desarrollo. Los archivos exportados se comprobaron leyéndolos de vuelta en el ordenador, pero
 > **todavía no se han bordado en tela**. Prueba siempre en un retazo antes de bordar una prenda.
 
 ## Qué hace
@@ -23,29 +23,52 @@
 
 ## Instalar en Linux
 
-Necesitas Python 3.10 o superior, e internet la primera vez.
+Trae todo incluido: **no necesitas Python ni instalar nada más**. Es para PC de 64 bits (x86_64).
+
+**La forma más fácil, en cualquier distribución.** Abre una terminal y pega:
 
 ```bash
-git clone https://github.com/Nakusuo/hilvan.git
-cd hilvan
-bash instalar.sh
+curl -fsSL https://raw.githubusercontent.com/Nakusuo/hilvan/main/instalar.sh | sh
 ```
 
-Ábrelo desde el menú de aplicaciones o con `~/.local/bin/hilvan`. Se instala solo para tu usuario, sin `sudo`.
-En Ubuntu, Debian o Mint puede hacer falta antes `sudo apt install python3-venv`.
+Se instala solo para tu usuario, sin `sudo`, y aparece en el menú de aplicaciones. Para actualizarlo, repite la orden.
 
-Para quitarlo: `bash instalar.sh --quitar`
+**O descarga un archivo** de la [última versión](https://github.com/Nakusuo/hilvan/releases/latest):
+
+| Archivo | Para quién | Cómo se usa |
+|---|---|---|
+| [`hilvan_amd64.deb`](https://github.com/Nakusuo/hilvan/releases/latest/download/hilvan_amd64.deb) | Ubuntu, Mint, Debian y derivadas | Doble clic, o `sudo apt install ./hilvan_amd64.deb` |
+| [`Hilvan-x86_64.AppImage`](https://github.com/Nakusuo/hilvan/releases/latest/download/Hilvan-x86_64.AppImage) | Cualquiera, sin instalar | Márcalo como ejecutable y ábrelo |
+
+**Para quitarlo:** `~/.local/share/hilvan/instalar.sh --quitar`, o `sudo apt remove hilvan` si usaste el `.deb`.
 
 <details>
-<summary>Ejecutarlo sin instalar (también en Windows)</summary>
+<summary>Si no abre</summary>
+
+Ejecútalo desde una terminal y [cuéntanos qué dice](https://github.com/Nakusuo/hilvan/issues):
+
+```bash
+~/.local/bin/hilvan --diagnostico
+```
+
+</details>
+
+<details>
+<summary>Ejecutarlo desde el código (también en Windows)</summary>
+
+Necesitas Python 3.10 o superior.
 
 Linux:
 
 ```bash
+git clone https://github.com/Nakusuo/hilvan.git
+cd hilvan
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m hilvan
 ```
+
+En Linux, Qt puede pedir además la biblioteca `libxcb-cursor0` (`xcb-util-cursor` en Fedora y Arch).
 
 Windows:
 
@@ -183,6 +206,7 @@ La rueda del ratón acerca y aleja. Con el botón central, o Alt y arrastrar, mu
 | `hilvan/engine.py` | Puntadas, telas, remates y formatos |
 | `hilvan/canvas.py` | Lienzo y herramientas de dibujo |
 | `hilvan/app.py` | Ventana, paneles y simulador |
+| `empaquetar/` | Cómo se construyen los paquetes de Linux |
 | `pruebas/` | 15 diseños de control y sus medidas |
 
 Para repetir las mediciones con el entorno activado:

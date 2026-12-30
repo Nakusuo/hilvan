@@ -1,0 +1,11 @@
+#!/bin/sh
+# Abre Hilván con su propio Python: no usa nada de lo que tenga instalado el sistema.
+AQUI="$(dirname "$(readlink -f "$0")")"
+if [ "$(uname -m)" != "x86_64" ]; then
+  echo "Este paquete es para PC de 64 bits (x86_64); este equipo es $(uname -m)." >&2
+  exit 1
+fi
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH LD_LIBRARY_PATH
+: "${QT_QPA_PLATFORM:=xcb;wayland}"
+export QT_QPA_PLATFORM
+exec "$AQUI/python/bin/python3" -I -B "$AQUI/inicio.py" "$@"
